@@ -122,7 +122,7 @@ service Projects {
     };
   }
 
-  // List project role bindings for all roles.
+  // List project role bindings for all roles, including role bindings to custom roles.
   //
   // Authentication required: yes
   // Project roles required: admin
@@ -131,10 +131,19 @@ service Projects {
     option (google.api.http) = {
       get : "/kalix.io/v1/{parent=projects/*}/roles/"
             "-/bindings"
+      additional_bindings {
+        get : "/kalix.io/v1/{parent=projects/*}/rolebindings"
+      }
     };
   }
 
   // Create a role binding.
+  //
+  // Binds a principal to a role on the project, which is either a built in project role or a custom role of the
+  // organization that owns the project. The role is the role_name of the role binding. For backwards compatibility,
+  // the role can also be the role in the parent, if the parent is the name of a built in role, but if the role
+  // binding has a role_name, that always takes precedence. Permissions in a custom role that are not for projects are
+  // ignored, as are permissions that are for other projects.
   //
   // Authentication required: yes
   // Project roles required: admin
@@ -143,6 +152,10 @@ service Projects {
       post : "/kalix.io/v1/{parent=projects/*/roles/"
              "*}/bindings"
       body : "role_binding"
+      additional_bindings {
+        post : "/kalix.io/v1/{parent=projects/*}/rolebindings"
+        body : "role_binding"
+      }
     };
   }
 
@@ -155,6 +168,9 @@ service Projects {
     option (google.api.http) = {
       delete : "/kalix.io/v1/{name=projects/*/roles/"
                "*/bindings/*}"
+      additional_bindings {
+        delete : "/kalix.io/v1/{name=projects/*/rolebindings/*}"
+      }
     };
   }
 
@@ -418,6 +434,30 @@ service Projects {
     };
   }
 
+  // List the Akka runtime version a deploy of this project resolves to in
+  // each of its regions.
+  //
+  // A region's version is the tag of the runtime image org config sets for
+  // the project (refined by `service` when given) if any, otherwise the
+  // region's default runtime. It is always a semantic version.
+  //
+  // This is what the next deploy resolves to, not necessarily what a running
+  // service runs on: a running service keeps the org config it was deployed
+  // with until it is redeployed, and a per-service runtime image set by the
+  // platform in a region overrides both and is not reported.
+  //
+  // Fails with NOT_FOUND when `region` is given and the project is not in it,
+  // and with FAILED_PRECONDITION when the version of any requested region
+  // cannot be resolved.
+  //
+  // Authentication required: yes (caller must be a project member)
+  rpc ListRuntimeVersions(ListRuntimeVersionsRequest)
+      returns (ListRuntimeVersionsResponse) {
+    option (google.api.http) = {
+      get: "/kalix.io/v1/{parent=projects/*}/runtimeVersions"
+    };
+  }
+
 }
 
 // Watch project request message.
@@ -498,8 +538,10 @@ message Project {
   // Full region details for the project's regions.
   // Populated in GetProject responses to avoid a separate ListRegions call.
   repeated Region regions = 11;
-  // The store cluster the project is assigned to, if one was pinned or resolved.
-  // Empty when no store has been recorded yet. Surfaced by `akka project export`.
+  // The store cluster this project is pinned to, if one was pinned at creation.
+  // Empty when it was not: the platform then resolves a store independently in
+  // each of the project's regions, which may differ between them, so there is no
+  // single value to report here. Surfaced by `akka project export`.
   string store = 12;
 }
 
@@ -622,7 +664,11 @@ message ListRolesResponse {
 
 // A role binding.
 message RoleBinding {
-  // The resource name of the role binding, in the format projects/<project-id>/roles/<role-name>/bindings/<binding-id>
+  // The resource name of the role binding. Bindings to custom roles are named in the format
+  // projects/<project-id>/rolebindings/<binding-id>. Bindings to built in roles are currently named in the legacy
+  // format projects/<project-id>/roles/<role-name>/bindings/<binding-id>, which will eventually be replaced by the
+  // first format. Both formats are accepted wherever a role binding name is, and the name should be treated as
+  // opaque, the role is in role_name.
   string name = 1;
 
   // Name of the principal. Valid principals are:
@@ -644,7 +690,34 @@ message RoleBinding {
   string principal_friendly_name = 5;
 
   // Whether the user has MFA enabled.
-  bool mfa_enabled = 6;
+  //
+  // Deprecated: use mfa_status instead, which also distinguishes users managed by an external identity
+  // provider and principals that aren't users. This field is true only for local users with at least one
+  // second factor configured.
+  bool mfa_enabled = 6 [deprecated = true];
+  // The multi-factor authentication status of the principal.
+  MFAStatus mfa_status = 7;
+  // The resource name of the role that the principal is bound to.
+  //
+  // For a built in project role that is in the format roles/project/{roleid}, for example roles/project/admin. For a
+  // custom role of the organization that owns the project it is in the format organizations/{orgid}/roles/{roleid}.
+  // Permissions in a custom role that don't apply to projects are ignored.
+  //
+  // When creating a role binding this identifies the role to bind, and always takes precedence over any role in the
+  // parent of the request.
+  string role_name = 8;
+}
+
+// The status of multi-factor authentication on a principal
+enum MFAStatus {
+  // The user has no second factor authentication method configured.
+  MFA_STATUS_DISABLED = 0;
+  // The user has at least one second factor authentication method configured.
+  MFA_STATUS_ENABLED = 1;
+  // The MFA status is unknown, because the user is managed by an external identity provider.
+  MFA_STATUS_UNKNOWN = 2;
+  // MFA is not applicable to this principal, because it is a group or a workload identity.
+  MFA_STATUS_NOT_APPLICABLE = 3;
 }
 
 // List role bindings request message.
@@ -668,14 +741,23 @@ message ListRoleBindingsResponse {
 // Create role binding request message.
 message CreateRoleBindingRequest {
   // The resource name of the project in format projects/<project-id>.
+  //
+  // For backwards compatibility, the resource name of a built in role is also accepted, in format
+  // projects/<project-id>/roles/<role-name>, for example projects/<project-id>/roles/admin. In that case
+  // role_binding.role_name doesn't need to be set, the role is the built in role in the parent. If
+  // role_binding.role_name is set, then it always takes precedence over any role in the parent.
   string parent = 1;
-  // The role binding
+  // The role binding to create. The role_name identifies the role to bind, unless the role is in the parent.
   RoleBinding role_binding = 2;
 }
 
 // Delete role binding request message.
 message DeleteRoleBindingRequest {
-  // The resource name of the role binding, in the format projects/<project-id>/roles/<role-name>/bindings/<binding-id>
+  // The resource name of the role binding, in the format projects/<project-id>/rolebindings/<binding-id>.
+  //
+  // For backwards compatibility, the legacy resource name that includes the role name is also accepted, in the format
+  // projects/<project-id>/roles/<role-name>/bindings/<binding-id>. The role name in the legacy name is not used to
+  // find the role binding, as the binding id is unique in the project.
   string name = 1;
 }
 
@@ -876,6 +958,12 @@ message Region {
 
   // Workload identity configuration, if workload identity is enabled for this region.
   WorkloadIdentity workload_identity = 18;
+
+  // The resource name of the region group that this region is part of, in format regiongroups/<region-group-id>.
+  //
+  // Regions in the same region group are linked, they are able to communicate between each other securely, including
+  // being able to replicate events between one another.
+  string region_group_name = 19;
 }
 
 // Workload identity configuration.
@@ -1028,8 +1116,9 @@ message GetPermissionsResponse {
   string principal_name = 2;
   // The groups the principal is in
   repeated string principal_groups = 3;
-  // The effective roles that this user has (both through direct role bindings and group memberships, at a project
-  // level and owning organization level).
+  // The resource names of the effective roles that this user has (both through direct role bindings and group
+  // memberships, at a project level and owning organization level). Built in organization roles are named roles/organization/<role-id>, built in project roles
+  // roles/project/<role-id>, and custom roles organizations/<org-id>/roles/<role-id>.
   repeated string role_names = 4;
   // The permissions the user has on this project.
   repeated string permissions = 5;
@@ -1051,8 +1140,9 @@ message CheckPermissionResponse {
   string principal_name = 2;
   // The groups the principal is in
   repeated string principal_groups = 3;
-  // The effective roles that this user has (both through direct role bindings and group memberships, at a project
-  // level and owning organization level).
+  // The resource names of the effective roles that this user has (both through direct role bindings and group
+  // memberships, at a project level and owning organization level). Built in organization roles are named roles/organization/<role-id>, built in project roles
+  // roles/project/<role-id>, and custom roles organizations/<org-id>/roles/<role-id>.
   repeated string role_names = 4;
   // The permission check that was requested
   string permission = 5;
@@ -1082,4 +1172,51 @@ message ListAllowedInstanceTypesResponse {
   // The platform-default instance type, drawn from the canonical instance type
   // registry (api/kalix/platform/instance_types.json). Always populated.
   string platform_default = 2;
+  // The instance type a service in this project deploys with when it sets
+  // none explicitly. Resolved from the org-config hierarchy for the requested
+  // scope (project, refined by `region` and `service` when given), falling
+  // back to `platform_default` when no matching scope sets a default. Always
+  // populated. Callers marking a default row must use this field;
+  // `platform_default` is the registry default and can differ from it.
+  string resolved_default = 3;
+}
+
+// Request the Akka runtime versions of this project's regions.
+message ListRuntimeVersionsRequest {
+  // Project name in format "projects/{project_id}".
+  string parent = 1;
+  // Optional region — only this region of the project.
+  string region = 2;
+  // Optional service — refines resolution to a specific service in this
+  // project.
+  string service = 3;
+}
+
+// The Akka runtime versions of this project's regions.
+message ListRuntimeVersionsResponse {
+  // One entry per requested region, ordered by region name.
+  repeated RegionRuntimeVersion runtime_versions = 1;
+}
+
+// The Akka runtime version a deploy resolves to in a region.
+message RegionRuntimeVersion {
+  // The region name.
+  string region = 1;
+  // The runtime version, a semantic version such as "1.7.2" or "1.8.0-M1".
+  string version = 2;
+  // Where the version comes from.
+  RuntimeVersionSource source = 3;
+  // The org-config runtime image the version is the tag of. Empty when the
+  // version is the region's default runtime.
+  string image = 4;
+}
+
+// Where a runtime version comes from.
+enum RuntimeVersionSource {
+  RUNTIME_VERSION_SOURCE_UNSPECIFIED = 0;
+  // The default runtime declared for the region.
+  RUNTIME_VERSION_SOURCE_REGION_DEFAULT = 1;
+  // The runtime image org config sets for the organization, project, region
+  // or service.
+  RUNTIME_VERSION_SOURCE_ORGANIZATION_CONFIG = 2;
 }

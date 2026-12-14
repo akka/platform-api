@@ -97,9 +97,19 @@ message ExportStore {
     PlatformManagedStore platform_managed = 5;
     AzureBlobStore azure_blob = 7;
   }
-  // If set, exported data will be split into multiple objects, each no larger
-  // than this size in bytes. Set to 0 to disable splitting (single object per
-  // entity type). Splitting is recommended for large datasets.
+  // Split objects at the given number of bytes.
+  //
+  // If non zero, the file names of the objects will have a .partN added to them, before the file type suffix. Export
+  // files will only be split at whole records, and new parts will contain a new export header. Hence, each part will
+  // be able to be imported individually, however note that different events from the same entity may be spread across
+  // multiple parts, so when importing, they should only ever be imported together.
+  //
+  // The object splitting is done in a streaming fashion, with a downstream byte counter telling an upstream processor
+  // to end the current file and start a new one. Because of this, records and/or bytes in flight or buffered between
+  // the upstream processor and the downstream counter will still be output into the previous object, resulting in that
+  // object being a little larger than this number of bytes. The maximum size greater is dependent on the size of the
+  // records, but if there is a hard limit on the object size, and records are no more than 100KB in size, then at least
+  // 2MB should be allowed.
   uint64 split_objects_at_bytes = 6;
 }
 
@@ -115,10 +125,10 @@ enum ExportCompression {
 }
 
 message GoogleCloudStore {
-  // The secret containing the GCS key
+  // The secret containing the GCS key. Required unless workload_identity is set.
   string key_json_secret = 1;
 
-  // The key within the secret for the GCS key
+  // The key within the secret for the GCS key. Required unless workload_identity is set.
   string key_json_key = 2;
 
   // The bucket name
@@ -126,16 +136,35 @@ message GoogleCloudStore {
 
   // The object name prefix
   string object_name_prefix = 4;
+
+  // The custom endpoint url to connect to, e.g., for Private Service Connect access.
+  // If not set, defaults to https://storage.googleapis.com/
+  string endpoint_url = 5;
+
+  // If set, use workload identity instead of key_json_secret/key_json_key to authenticate.
+  GcpWorkloadIdentity workload_identity = 6;
+}
+
+// Authenticates using a Kubernetes service account token exchanged via GCP Workload Identity
+// Federation.
+message GcpWorkloadIdentity {
+  // The audience of the Workload Identity Federation provider to exchange the Kubernetes service
+  // account token for a Google STS token, e.g.
+  // //iam.googleapis.com/projects/<num>/locations/global/workloadIdentityPools/<pool>/providers/<provider>
+  string audience = 1;
+
+  // Optional: a Google service account email to impersonate after the STS exchange.
+  string impersonate_service_account = 2;
 }
 
 message S3Store {
-  // The secret containing the AWS credentials
+  // The secret containing the AWS credentials. Required unless workload_identity is set.
   string credentials_secret = 1;
 
-  // The key of the access key id in the secret, eg access-key-id
+  // The key of the access key id in the secret, eg access-key-id. Required unless workload_identity is set.
   string access_key_id_key = 2;
 
-  // The key of the secret access key, eg secret-access-key
+  // The key of the secret access key, eg secret-access-key. Required unless workload_identity is set.
   string secret_access_key_key = 3;
 
   // The key of the session token, if applicable
@@ -153,11 +182,25 @@ message S3Store {
   // The custom S3 endpoint url to connect to, e.g., for PrivateLink access.
   // If not set, defaults to standard AWS S3 endpoint.
   string endpoint_url = 8;
+
+  // If set, use workload identity instead of credentials_secret to authenticate.
+  AwsWorkloadIdentity workload_identity = 9;
+}
+
+// Authenticates using a Kubernetes service account token exchanged for temporary AWS credentials
+// via sts:AssumeRoleWithWebIdentity.
+message AwsWorkloadIdentity {
+  // The ARN of the role to assume.
+  string role_arn = 1;
+
+  // The audience to request the Kubernetes service account token for.
+  // If not set, defaults to sts.amazonaws.com.
+  string audience = 2;
 }
 
 // Authenticates to Azure Blob Storage using a Microsoft Entra application service principal with a client secret.
 message AzureBlobStore {
-  // The secret containing the Azure credentials
+  // The secret containing the Azure credentials. Required unless workload_identity is set.
   string credentials_secret = 1;
 
   // The name of the blob container
@@ -170,14 +213,31 @@ message AzureBlobStore {
   // If not set, defaults to https://<account_name>.blob.core.windows.net
   string endpoint_url = 4;
 
-  // Key in the secret holding the Microsoft Entra tenant id.
+  // Key in the secret holding the Microsoft Entra tenant id. Required unless workload_identity is set.
   string tenant_id_key = 5;
 
-  // Key in the secret holding the Microsoft Entra client id (application id).
+  // Key in the secret holding the Microsoft Entra client id (application id). Required unless workload_identity is set.
   string client_id_key = 6;
 
-  // Key in the secret holding the Microsoft Entra client secret.
+  // Key in the secret holding the Microsoft Entra client secret. Required unless workload_identity is set.
   string client_secret_key = 7;
+
+  // If set, use workload identity instead of credentials_secret to authenticate.
+  AzureWorkloadIdentity workload_identity = 8;
+}
+
+// Authenticates using a Kubernetes service account token exchanged for a Microsoft Entra access
+// token via a federated identity credential.
+message AzureWorkloadIdentity {
+  // The Microsoft Entra tenant id.
+  string tenant_id = 1;
+
+  // The Microsoft Entra client id (application id) of the federated identity credential.
+  string client_id = 2;
+
+  // The audience to request the Kubernetes service account token for.
+  // If not set, defaults to api://AzureADTokenExchange.
+  string audience = 3;
 }
 
 // Platform managed stores is a store that is managed by the platform for user use.

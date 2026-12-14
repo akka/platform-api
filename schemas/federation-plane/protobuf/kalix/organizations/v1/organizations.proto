@@ -93,7 +93,7 @@ service Organizations {
 
   // List all role bindings for an organization.
   //
-  // Returns all members and their roles in the organization.
+  // Returns all members and their roles in the organization, including the role bindings to custom roles.
   //
   // Authentication required: yes
   // Organization roles required: superuser
@@ -102,6 +102,9 @@ service Organizations {
     option (google.api.http) = {
       get : "/kalix.io/v1/"
           "{parent=organizations/*}/roles/-/bindings"
+      additional_bindings {
+        get : "/kalix.io/v1/{parent=organizations/*}/rolebindings"
+      }
     };
   }
 
@@ -133,12 +136,21 @@ service Organizations {
   }
   // Create a role binding.
   //
+  // Binds a principal to a role of the organization, which is either a built in organization role or one of the
+  // organization's custom roles. The role is the role_name of the role binding. For backwards compatibility, the
+  // role can also be the role in the parent, if the parent is the name of a built in role, but if the role binding
+  // has a role_name, that always takes precedence.
+  //
   // Authentication required: yes
   // Organization roles required: superuser
   rpc CreateRoleBinding(CreateRoleBindingRequest) returns (RoleBinding) {
     option (google.api.http) = {
       post : "/kalix.io/v1/{parent=organizations/*/roles/*}/bindings"
       body : "role_binding"
+      additional_bindings {
+        post : "/kalix.io/v1/{parent=organizations/*}/rolebindings"
+        body : "role_binding"
+      }
     };
   }
 
@@ -150,6 +162,71 @@ service Organizations {
       returns (google.protobuf.Empty) {
     option (google.api.http) = {
       delete : "/kalix.io/v1/{name=organizations/*/roles/*/bindings/*}"
+      additional_bindings {
+        delete : "/kalix.io/v1/{name=organizations/*/rolebindings/*}"
+      }
+    };
+  }
+
+  // List the custom roles of an organization.
+  //
+  // Custom roles are defined by the organization, and can be bound to principals using role bindings, to grant them
+  // the permissions that the rules of the role define. The built in roles are not included.
+  //
+  // Changes to custom roles are eventually consistent, they may take some time to be applied.
+  //
+  // Authentication required: yes
+  // Organization roles required: superuser
+  rpc ListCustomRoles(ListCustomRolesRequest) returns (ListCustomRolesResponse) {
+    option (google.api.http) = {
+      get : "/kalix.io/v1/{parent=organizations/*}/roles"
+    };
+  }
+
+  // Create a custom role for an organization.
+  //
+  // The role is created from its complete policy, the rules that it is made up of, which are validated: the
+  // resources, permissions and roles that rules refer to must all be valid, and if a rule is restricted to some
+  // resources, all the permissions that it grants must be permissions on that type of resource. The role id is chosen
+  // by the caller and must be unique in the organization.
+  //
+  // Changes to custom roles are eventually consistent, they may take some time to be applied.
+  //
+  // Authentication required: yes
+  // Organization roles required: superuser
+  rpc CreateCustomRole(CreateCustomRoleRequest) returns (CustomRole) {
+    option (google.api.http) = {
+      post : "/kalix.io/v1/{parent=organizations/*}/roles"
+      body : "custom_role"
+    };
+  }
+
+  // Update a custom role of an organization.
+  //
+  // Replaces the whole policy of the role, partial updates are not supported. The new policy is validated in the same
+  // way as when a role is created.
+  //
+  // Changes to custom roles are eventually consistent, they may take some time to be applied.
+  //
+  // Authentication required: yes
+  // Organization roles required: superuser
+  rpc UpdateCustomRole(UpdateCustomRoleRequest) returns (CustomRole) {
+    option (google.api.http) = {
+      put : "/kalix.io/v1/{name=organizations/*/roles/*}"
+      body : "custom_role"
+    };
+  }
+
+  // Delete a custom role of an organization.
+  //
+  // A role that is still bound to principals, or that outstanding invitations are for, can't be deleted unless the
+  // role bindings are deleted with it, by setting cascade_role_bindings.
+  //
+  // Authentication required: yes
+  // Organization roles required: superuser
+  rpc DeleteCustomRole(DeleteCustomRoleRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      delete : "/kalix.io/v1/{name=organizations/*/roles/*}"
     };
   }
 
@@ -305,6 +382,138 @@ service Organizations {
     };
   }
 
+  // List the store clusters this organization may pin a project to.
+  //
+  // Returns the stores declared by the organization's regions, for use when
+  // choosing `store` on CreateProject. A store is pinned per region, so a store
+  // usable by a multi-region project must be declared under the same name in
+  // every region the project will run in — see `Store.pinnable_in_all`.
+  //
+  // Only stores the organization may actually pin are returned: a region
+  // contributes its catalog only when store selection is enabled for this
+  // organization in that region.
+  //
+  // Authentication required: yes
+  // Organization roles required: any
+  rpc ListStores(ListStoresRequest) returns (ListStoresResponse) {
+    option (google.api.http) = {
+      get: "/kalix.io/v1/{parent=organizations/*}/stores"
+    };
+  }
+
+  // List the accelerator pools declared by the regions this organization can
+  // reach, so a project can be given an allocation of one, as one entry per
+  // region and name. A region that does not declare the inference capability
+  // contributes nothing.
+  //
+  // Nothing is merged across regions. An accelerator is region configuration
+  // and the name is the region's identifier for it, so two regions using one
+  // name are not thereby offering the same hardware. Compare product_name and
+  // mig_profile to tell what is the same.
+  //
+  // This is a catalog of declarations, not of capacity. A pool is listed
+  // because a region declares it, whether or not a device of it is running:
+  // pools are declared precisely so a model can be admitted onto a node group
+  // scaled to zero. Whether a particular model fits a device is decided at
+  // admission in the region. Whether the organization is entitled to inference
+  // at all is the inference_enabled config value, which is scoped per project
+  // and so cannot be resolved here.
+  //
+  // Authentication required: yes
+  // Organization roles required: superuser or project-admin
+  rpc ListAcceleratorPools(ListAcceleratorPoolsRequest) returns (ListAcceleratorPoolsResponse) {
+    option (google.api.http) = {
+      get: "/kalix.io/v1/{parent=organizations/*}/acceleratorPools"
+    };
+  }
+
+  // Get one accelerator pool, identified by the region that declares it and
+  // the name that region gives it. Resolved the same way as
+  // ListAcceleratorPools. NOT_FOUND when that region does not advertise it,
+  // or is not accessible to the organization.
+  //
+  // Authentication required: yes
+  // Organization roles required: superuser or project-admin
+  rpc GetAcceleratorPool(GetAcceleratorPoolRequest) returns (AcceleratorPool) {
+    option (google.api.http) = {
+      get: "/kalix.io/v1/{parent=organizations/*}/regions/{region}/acceleratorPools/{name}"
+    };
+  }
+
+  // List the Akka runtime version a deploy of this organization resolves to
+  // in each region it can reach, e.g. to check in CI that an SDK upgrade is
+  // supported before deploying it.
+  //
+  // A region's version is the tag of the runtime image org config sets for
+  // the organization in that region if any, otherwise the region's default
+  // runtime. It is always a semantic version. Org config can also be scoped
+  // to a project or service; use the projects API ListRuntimeVersions for the
+  // version a project's services resolve to.
+  //
+  // This is what the next deploy resolves to, not necessarily what a running
+  // service runs on: a running service keeps the org config it was deployed
+  // with until it is redeployed, and a per-service runtime image set by the
+  // platform in a region overrides both and is not reported.
+  //
+  // Fails with INVALID_ARGUMENT when a requested region is not accessible to
+  // the organization, and with FAILED_PRECONDITION when the version of any
+  // considered region cannot be resolved.
+  //
+  // Authentication required: yes
+  // Organization roles required: any
+  rpc ListRuntimeVersions(ListRuntimeVersionsRequest) returns (ListRuntimeVersionsResponse) {
+    option (google.api.http) = {
+      get: "/kalix.io/v1/{parent=organizations/*}/runtimeVersions"
+    };
+  }
+
+  // Set the configuration of an organization at a scope.
+  //
+  // Replaces the configuration at the scope with the values in the request.
+  // Any value not set in the request is unset, so that it falls through to the
+  // configuration of less specific scopes.
+  //
+  // Authentication required: yes
+  // Organization roles required: superuser
+  rpc SetConfig(SetConfigRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      post: "/kalix.io/v1/{parent=organizations/*}/config:set"
+      body: "*"
+    };
+  }
+
+  // Remove the configuration of an organization at a scope.
+  //
+  // Authentication required: yes
+  // Organization roles required: superuser
+  rpc RemoveConfig(RemoveConfigRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      post: "/kalix.io/v1/{parent=organizations/*}/config:remove"
+      body: "*"
+    };
+  }
+
+  // Get the configuration of an organization, for every scope that has some.
+  //
+  // Authentication required: yes
+  // Organization roles required: superuser
+  rpc GetConfig(GetConfigRequest) returns (GetConfigResponse) {
+    option (google.api.http) = {
+      get: "/kalix.io/v1/{parent=organizations/*}/config"
+    };
+  }
+
+  // Resolve the effective configuration of an organization for a region, project
+  // and service context, with the configuration of all matching scopes merged.
+  //
+  // Authentication required: yes
+  // Organization roles required: superuser
+  rpc ResolveConfig(ResolveConfigRequest) returns (ResolveConfigResponse) {
+    option (google.api.http) = {
+      get: "/kalix.io/v1/{parent=organizations/*}/config:resolve"
+    };
+  }
+
 }
 
 // Creation organization invitation request message.
@@ -406,16 +615,122 @@ message ListPendingInvitationsResponse {
 
 // Create role binding request message.
 message CreateRoleBindingRequest {
-  // The resource name of the organization, in format organizations/<org-id>.
+  // The resource name of the organization that the role binding is created in, in format organizations/<org-id>.
+  //
+  // For backwards compatibility, the resource name of a built in role is also accepted, in format
+  // organizations/<org-id>/roles/<role-id>, for example organizations/<org-id>/roles/superuser. In that case
+  // role_binding.role_name doesn't need to be set, the role is the built in role in the parent. If
+  // role_binding.role_name is set, then it always takes precedence over any role in the parent.
   string parent = 1;
-  // The role binding to create.
+  // The role binding to create. The role_name identifies the role to bind, unless the role is in the parent.
   RoleBinding role_binding = 2;
 }
 
 // Delete role binding request message.
 message DeleteRoleBindingRequest {
-  // The resource name of the role binding, in format organizations/<org-id>/roles/<role-id>/bindings/<binding-id>.
+  // The resource name of the role binding, in format organizations/<org-id>/rolebindings/<binding-id>.
+  //
+  // For backwards compatibility, the legacy resource name that includes the role id is also accepted, in format
+  // organizations/<org-id>/roles/<role-id>/bindings/<binding-id>. The role id in the legacy name is not used to
+  // find the role binding, as the binding id is unique in the organization.
   string name = 1;
+}
+
+// A custom role of an organization, a policy made up of rules that grant permissions.
+//
+// The role grants all of the permissions that its rules grant. A role is created and updated as a whole, by
+// supplying its complete policy.
+message CustomRole {
+  // The resource name of the role, in format organizations/<org-id>/roles/<role-id>.
+  // Output only on create; required on update.
+  string name = 1;
+  // A description of the role, up to 1024 characters.
+  string description = 2;
+  // The rules of the role, at least one is required and there can be up to 50.
+  repeated CustomRoleRule rules = 3;
+}
+
+// A rule of a custom role. A rule grants permissions on resources.
+//
+// A rule must have at least one permission or role. If a rule has resources, it only grants its permissions on those
+// resources, and so all of the permissions that it grants must be for that type of resource: permissions on projects,
+// which are those that start with `project.`, can only be granted on projects, and permissions on regions, such as
+// `organization.regions.assign`, can only be granted on regions. Other organization permissions, which
+// are for the organization that the role is in, can't be restricted to resources. To grant different types of
+// permissions on different resources, use separate rules.
+message CustomRoleRule {
+  // The resources that the rule applies to, up to 100. If there are none, the rule applies to everything. The
+  // resources must be in one of these formats:
+  //
+  // * `projects/<project-id>`: the project with the given id.
+  // * `projects/*`: all the projects of the organization.
+  // * `regions/<region-id>`: the region with the given id.
+  // * `regions/*`: all regions.
+  // * `*`: everything.
+  //
+  // A wildcard can only replace a whole segment of a resource, and resources within projects and regions, such as the
+  // secrets of a project, are not supported.
+  //
+  // Resources are always those of the organization that the role is in, a role can't grant anything on the projects
+  // of another organization.
+  repeated string resources = 1;
+  // The permissions that the rule grants, up to 100, for example `project.get`. A segment of a permission, between the
+  // dots, can be replaced with a wildcard. A wildcard at the end of the permission matches all of the permissions
+  // below it, so `project.*` is all of the permissions on projects, and `project.secrets.*` is all of the permissions
+  // on secrets. A wildcard in the middle of a permission matches one segment, so `project.*.get` is all of the
+  // permissions to get things in a project. `*` is all permissions. System permissions can't be granted.
+  repeated string permissions = 2;
+  // Built in roles whose permissions the rule grants, up to 20. Built in organization roles are named
+  // `roles/organization/<role-id>`, for example `roles/organization/superuser`, and built in project roles
+  // `roles/project/<role-id>`, for example `roles/project/viewer`. Custom roles can't be referenced.
+  repeated string roles = 3;
+}
+
+// List custom roles request message.
+message ListCustomRolesRequest {
+  // The resource name of the organization, in format organizations/<org-id>.
+  string parent = 1;
+  // The maximum number of roles to return per page.
+  int32 page_size = 2;
+  // The page token from a previous response to retrieve the next page.
+  string page_token = 3;
+}
+
+// List custom roles response message.
+message ListCustomRolesResponse {
+  // The custom roles of the organization.
+  repeated CustomRole roles = 1;
+  // Token to retrieve the next page of results; empty if there are no more results.
+  string next_page_token = 2;
+}
+
+// Create custom role request message.
+message CreateCustomRoleRequest {
+  // The resource name of the organization, in format organizations/<org-id>.
+  string parent = 1;
+  // The id of the role, which becomes the last segment of its resource name. It can be up to 63 characters long and
+  // contain letters, digits, dots, underscores and hyphens. It must be unique among the custom roles of the
+  // organization.
+  string id = 2;
+  // The role to create. The name field is ignored.
+  CustomRole custom_role = 3;
+}
+
+// Update custom role request message.
+message UpdateCustomRoleRequest {
+  // The resource name of the role to update, in format organizations/<org-id>/roles/<role-id>.
+  string name = 1;
+  // The role to apply. All fields are replaced; partial updates are not supported.
+  CustomRole custom_role = 2;
+}
+
+// Delete custom role request message.
+message DeleteCustomRoleRequest {
+  // The resource name of the role to delete, in format organizations/<org-id>/roles/<role-id>.
+  string name = 1;
+  // If the role still has role bindings, or outstanding invitations to be bound to it, whether to delete the role
+  // bindings and cancel the invitations too. If false, then it is an error to delete a role that is still in use.
+  bool cascade_role_bindings = 2;
 }
 
 // The security settings for the organization.
@@ -471,7 +786,11 @@ message RoleBinding {
   string user_full_name = 2;
   // Output only. Friendly Name of the user or organization
   string principal_friendly_name = 3;
-  // Name of the binding in format organization/{orgid}/roles/{roleid}/bindings/{bindingid}
+  // Name of the binding. Bindings to custom roles are named in the format organizations/{orgid}/rolebindings/{bindingid}.
+  // Bindings to built in roles are currently named in the legacy format
+  // organizations/{orgid}/roles/{roleid}/bindings/{bindingid}, which will eventually be replaced by the first format.
+  // Both formats are accepted wherever a role binding name is, and the name should be treated as opaque, the role is
+  // in role_name.
   string name = 4;
   // Name of the principal. Valid principals are:
   // * Users: users/{userId}
@@ -482,7 +801,34 @@ message RoleBinding {
   // * Workload identity claims: organizations/{orgId}/identityproviders/{providerId}/claims/{claimName}/{claimValue}
   string principal = 5;
   // Whether the user has MFA enabled.
-  bool mfa_enabled = 6;
+  //
+  // Deprecated: use mfa_status instead, which also distinguishes users managed by an external identity
+  // provider and principals that aren't users. This field is true only for local users with at least one
+  // second factor configured.
+  bool mfa_enabled = 6 [deprecated = true];
+  // The resource name of the role that the principal is bound to.
+  //
+  // For a built in organization role that is in the format roles/organization/{roleid}, for example
+  // roles/organization/superuser. For a custom role of the organization it is in the format
+  // organizations/{orgid}/roles/{roleid}.
+  //
+  // When creating a role binding this identifies the role to bind, and always takes precedence over any role in the
+  // parent of the request.
+  string role_name = 7;
+  // The multi-factor authentication status of the principal.
+  MFAStatus mfa_status = 8;
+}
+
+// The status of multi-factor authentication on a principal
+enum MFAStatus {
+  // The user has no second factor authentication method configured.
+  MFA_STATUS_DISABLED = 0;
+  // The user has at least one second factor authentication method configured.
+  MFA_STATUS_ENABLED = 1;
+  // The MFA status is unknown, because the user is managed by an external identity provider.
+  MFA_STATUS_UNKNOWN = 2;
+  // MFA is not applicable to this principal, because it is a group or a workload identity.
+  MFA_STATUS_NOT_APPLICABLE = 3;
 }
 
 // An invitation to join an organization.
@@ -628,7 +974,9 @@ message GetPermissionsResponse {
   string principal_name = 2;
   // The groups the principal is in
   repeated string principal_groups = 3;
-  // The effective roles that this principal has (both through direct role bindings and group memberships).
+  // The resource names of the effective roles that this principal has (both through direct role bindings and group
+  // memberships). Built in organization roles are named roles/organization/<role-id>, built in project roles
+  // roles/project/<role-id>, and custom roles organizations/<org-id>/roles/<role-id>.
   repeated string role_names = 4;
   // The permissions the principal has on this organization.
   repeated string permissions = 5;
@@ -650,7 +998,9 @@ message CheckPermissionResponse {
   string principal_name = 2;
   // The groups the principal is in
   repeated string principal_groups = 3;
-  // The effective roles that this principal has (both through direct role bindings and group memberships).
+  // The resource names of the effective roles that this principal has (both through direct role bindings and group
+  // memberships). Built in organization roles are named roles/organization/<role-id>, built in project roles
+  // roles/project/<role-id>, and custom roles organizations/<org-id>/roles/<role-id>.
   repeated string role_names = 4;
   // The permission check that was requested
   string permission = 5;
@@ -871,162 +1221,77 @@ message DeleteWorkloadIdentityProviderRequest {
 message ConfigScope {
   // Region scope (e.g., "us-east1")
   string region = 1;
-  // Project scope (e.g., "payments")
+  // Project scope, the ID of the project (the part after "projects/" in its
+  // resource name), not its friendly name.
   string project = 2;
   // Service scope (e.g., "processor"). Requires project to be set.
   string service = 3;
 }
 
-// JVM sizing override for a specific (instance_type, target) pair. When
-// resolved, an override is layered on top of the platform default from
-// instance_types.json — fields that are unset keep the platform default
-// value. Mutual exclusivity: heap_percentage XOR heap_size on a single
-// override; direct_memory_percentage XOR direct_memory_size on a single
-// override.
-message JVMSizingOverride {
-  // Instance type the override applies to, e.g. "g1.general.x-small".
-  // Must be a known type in the platform registry.
-  string instance_type = 1;
-  // Container the override applies to. One of:
-  //   "sidecar.runtime" — the Akka runtime container in sidecar mode
-  //   "sidecar.userFn"  — the user-function container in sidecar mode
-  //   "embedded.runtime" — the combined runtime+user container in embedded mode
-  string target = 2;
-  // Override heap as a percentage of container memory. (0, 100). Mutually
-  // exclusive with heap_size.
-  optional int32 heap_percentage = 3;
-  // Override heap as an absolute Kubernetes Quantity string, e.g. "512Mi".
-  // Mutually exclusive with heap_percentage.
-  optional string heap_size = 4;
-  // Override -XX:MaxDirectMemorySize as a percentage of container memory.
-  // (0, 100). Mutually exclusive with direct_memory_size.
-  optional int32 direct_memory_percentage = 5;
-  // Override -XX:MaxDirectMemorySize as an absolute Kubernetes Quantity
-  // string, e.g. "256Mi". Mutually exclusive with direct_memory_percentage.
-  optional string direct_memory_size = 6;
-  // Raises the floor on -XX:ActiveProcessorCount the JVM is told to
-  // assume. Effective value is max(min_active_processors,
-  // ceil(cpu/1000)); the override can raise the JVM's view but cannot
-  // lower it below the CPU-derived count. Minimum 1.
-  optional int32 min_active_processors = 7;
+// Configuration values that can be set at various scopes.
+message OrganizationConfigValues {
+  // Data management protection (import/export restrictions) for the services
+  // in this scope. Unset means no data management restrictions are configured
+  // at this scope. The flags are merged independently across scopes, with the
+  // more specific scope winning for each flag it sets.
+  optional DataManagementConfig data_management = 1;
 }
 
-// Configuration values that can be set at various scopes.
-message ConfigValues {
-  // Arbitrary HOCON overrides forwarded to runtime as config entries.
-  map<string, string> runtime_config = 1;
-  // Allow users to set labels on service descriptors.
-  optional bool custom_labels_enabled = 2;
-  // Override the runtime/proxy image used for services.
-  // Applies to both embedded mode (runtime) and sidecar mode (proxy).
-  optional string runtime_image = 3;
-  // Allow users to set annotations on service descriptors.
-  optional bool custom_annotations_enabled = 4;
-  // Per-organization quota overrides. Keys are quota names (e.g. "MAX_PROJECTS"),
-  // values are the limit. Unset keys use platform defaults.
-  map<string, int32> quotas = 5;
-  // Default service instance type applied when KalixService.spec.resources.instanceType
-  // is unset. Format is "<shape>.<size>" (e.g. "general.small") or
-  // "g<N>.<shape>.<size>" for non-default generations.
-  optional string default_instance_type = 6;
-  // List of instance type strings KalixServices in this scope may set
-  // explicitly. A nil or empty list means customers cannot opt into any
-  // tier — only the platform default ("general.small") is accepted by
-  // the deployment operator's admission webhook.
-  repeated string allowed_instance_types = 7;
-  // Per (instance_type, target) JVM tuning overrides layered on top of
-  // the platform defaults from instance_types.json. Each entry must have
-  // a unique (instance_type, target) key within this ConfigValues.
-  // Resolution at service reconcile time:
-  //   merged-org-config[(instance_type, target)] → falls back to
-  //   instance_types.json[entry, mode, container].
-  repeated JVMSizingOverride jvm_sizing_overrides = 8;
-  // Per-organization override of the hosting region's project-deletion
-  // default. Region-scoped: set at a region scope to enable (true) or
-  // disable (false) project deletion for this organization in that region.
-  // Unset inherits the region's AkkaRegion deletionPolicy default. A region
-  // classified "forbidden" can never be enabled and rejects true at write time.
-  optional bool deletion_enabled = 9;
-  // Whether projects in this scope may pin a store cluster via
-  // spec.store.postgres.cluster. When unset or false, store selection is not
-  // permitted and the platform resolves a store automatically. Project/region
-  // scope only — a store is project-wide, so it cannot be set at service scope.
-  optional bool store_selection_enabled = 10;
+// Controls whether data may be imported into or exported from the services
+// within the scope of the config that contains it. Both flags are optional;
+// an unset flag means no override at this scope, and a service that ends up
+// with a flag unset after scope resolution is not protected.
+message DataManagementConfig {
+  // When true, data management imports into the services in scope are
+  // disabled, protecting their data from being overwritten. When unset or
+  // false, imports are not blocked by this config.
+  optional bool write_protection_enabled = 1;
+  // When true, data management exports from the services in scope are
+  // disabled, preventing their data from being extracted. When unset or
+  // false, exports are not blocked by this config.
+  optional bool read_protection_enabled = 2;
 }
 
 // A scope paired with its configuration values.
-message ScopedConfig {
+message ScopedOrganizationConfig {
   // The config scope.
   ConfigScope scope = 1;
   // The config.
-  ConfigValues values = 2;
-  // ResourceName string of the principal that issued the most recent
-  // SetOrganizationConfig command targeting this scope. Empty when the entry
-  // predates audit tracking.
-  string last_modified_by = 3;
-  // Timestamp captured when the most recent change was persisted. Unset when
-  // the entry predates audit tracking.
-  google.protobuf.Timestamp last_modified_at = 4;
-  // Free-form human-readable justification supplied on the change. Empty when
-  // not supplied or for entries that predate audit tracking.
-  string description = 5;
+  OrganizationConfigValues values = 2;
 }
 
 // Set organization configuration request message.
-message SetOrganizationConfigRequest {
+message SetConfigRequest {
   // The organization name in format "organizations/{org_id}"
   string parent = 1;
   // The scope at which to set this configuration
   ConfigScope scope = 2;
-  // The configuration values to set
-  ConfigValues values = 3;
-  // Free-form human-readable justification for the change. Optional;
-  // max length 1024 chars (enforced server-side).
-  string description = 4;
+  // The configuration values to set. Values that are unset are cleared.
+  OrganizationConfigValues values = 3;
 }
 
 // Remove organization configuration request message.
-message RemoveOrganizationConfigRequest {
+message RemoveConfigRequest {
   // The organization name in format "organizations/{org_id}"
   string parent = 1;
   // The scope at which to remove configuration
   ConfigScope scope = 2;
-  // Free-form human-readable justification for the removal. Optional;
-  // max length 1024 chars (enforced server-side).
-  string description = 3;
-}
-
-// Force-apply organization configuration request message.
-//
-// Forces the configuration currently resolved at the given scope to be applied
-// to the matching running services immediately, by rolling them, rather than
-// waiting for a customer-initiated restart. It does not change any config
-// values — set them first with SetOrganizationConfig if needed.
-message ForceApplyOrganizationConfigRequest {
-  // The organization name in format "organizations/{org_id}"
-  string parent = 1;
-  // The scope to force-apply. Every service the scope matches is rolled, so a
-  // {project} scope rolls all of the project's services.
-  ConfigScope scope = 2;
-  // Free-form human-readable justification for forcing the apply. Optional;
-  // max length 1024 chars (enforced server-side).
-  string description = 3;
 }
 
 // Get organization configuration request message.
-message GetOrganizationConfigRequest {
+message GetConfigRequest {
   // The organization name in format "organizations/{org_id}"
   string parent = 1;
 }
 
 // Get organization configuration response message.
-message GetOrganizationConfigResponse {
+message GetConfigResponse {
   // All configured scopes and their values
-  repeated ScopedConfig config = 1;
+  repeated ScopedOrganizationConfig config = 1;
 }
 
-// Get effective organization configuration request message.
-message GetEffectiveConfigRequest {
+// Resolve effective organization configuration request message.
+message ResolveConfigRequest {
   // The organization name in format "organizations/{org_id}"
   string parent = 1;
   // Optional region context for config resolution
@@ -1037,9 +1302,152 @@ message GetEffectiveConfigRequest {
   string service = 4;
 }
 
-// Get effective organization configuration response message.
-message GetEffectiveConfigResponse {
+// Resolve effective organization configuration response message.
+message ResolveConfigResponse {
   // The merged configuration values for the specified context
-  ConfigValues effective_values = 1;
+  OrganizationConfigValues effective_values = 1;
+}
+
+// List stores request message.
+message ListStoresRequest {
+  // The organization name in format "organizations/{org_id}"
+  string parent = 1;
+  // Optional region names to consider, e.g. the regions a project is intended
+  // to run in. Empty considers every region accessible to the organization.
+  // A region that is not accessible to the organization is rejected.
+  repeated string regions = 2;
+}
+
+// List stores response message.
+message ListStoresResponse {
+  // The stores that may be pinned, one entry per distinct store name.
+  repeated Store stores = 1;
+}
+
+// A store cluster a project may pin via `store` on CreateProject.
+//
+// Presence here means the store is declared pinnable in at least one of the
+// regions considered. Whether a new project may actually be assigned to it —
+// its assignability, tier and capacity — is authoritative in the region's store
+// config maps, which the deployment operator validates against at reconcile.
+// Connection details are never surfaced.
+message Store {
+  // The logical cluster name a project pins.
+  string name = 1;
+  // The regions, among those considered, that declare this store.
+  repeated string regions = 2;
+  // Whether every region considered declares this store. Only a store with
+  // pinnable_in_all set is safe to pin on a project that will run in all of
+  // them; pinning one declared in a subset strands the project in the regions
+  // that are missing it.
+  bool pinnable_in_all = 3;
+}
+
+// List accelerator pools request message.
+message ListAcceleratorPoolsRequest {
+  // The organization name in format "organizations/{org_id}"
+  string parent = 1;
+  // Optional region names to consider. Empty considers every region
+  // accessible to the organization. A region that is not accessible to the
+  // organization is rejected.
+  repeated string regions = 2;
+}
+
+// List accelerator pools response message.
+message ListAcceleratorPoolsResponse {
+  // The accelerator pools available, one entry per region and name, ordered
+  // by region and then by name.
+  repeated AcceleratorPool accelerator_pools = 1;
+}
+
+// Get accelerator pool request message.
+message GetAcceleratorPoolRequest {
+  // The organization name in format "organizations/{org_id}"
+  string parent = 1;
+  // The region that declares it. Required: a pool is identified by its region
+  // and its name together, since a name is only unique within a region.
+  string region = 2;
+  // The name that region gives the pool, e.g. "l4".
+  string name = 3;
+}
+
+// One accelerator pool, as one region declares it.
+//
+// An accelerator is region configuration. A region declares the pools it
+// offers on AkkaRegion and names each one; the name is that region's
+// identifier for it, not a platform-wide fact. So this is reported one entry
+// per region and name, and nothing is merged across regions: two regions can
+// use one name for hardware that differs, or different names for hardware
+// that does not, and neither is an error to resolve here. What the hardware
+// actually is, is product_name and memory, and those come from the region
+// that declared them.
+//
+// The organization decides which regions are in view. It does not decide what
+// a kind is.
+//
+// Presence here means the region declares the inference capability and
+// carries this pool. Capacity and device selection are authoritative in the
+// region and enforced at admission there; this surface is discovery and
+// create-time validation only.
+message AcceleratorPool {
+  // The region that declares it.
+  string region = 1;
+  // The name this region gives the pool, e.g. "l4". An identifier, unique
+  // within the region and derived from nothing, so another region may call
+  // the same hardware something else. A project's accelerator allocation in
+  // this region names it; a model names the allocation, never this.
+  string name = 2;
+  // The product string the accelerator's driver publishes, e.g. "NVIDIA L4".
+  // This, with mig_profile, is what the hardware actually is; compare it
+  // across entries to tell whether two regions are offering the same thing.
+  string product_name = 3;
+  // One device's memory as this region declares it, e.g. "23034Mi". A
+  // Kubernetes quantity, not a rounded figure.
+  string memory = 4;
+  // The MIG partition geometry for partitioned pools, e.g. "3g.40gb". Empty
+  // for whole devices.
+  string mig_profile = 5;
+  // Where the pool's devices are: "local" for the region's own GPU nodes,
+  // "remote" for a GPU farm the region serves models on. The farm itself is
+  // not named.
+  string backend = 6;
+}
+
+// List runtime versions request message.
+message ListRuntimeVersionsRequest {
+  // The organization name in format "organizations/{org_id}"
+  string parent = 1;
+  // Optional region names to consider. Empty considers every region
+  // accessible to the organization. A region that is not accessible to the
+  // organization is rejected.
+  repeated string regions = 2;
+}
+
+// List runtime versions response message.
+message ListRuntimeVersionsResponse {
+  // One entry per considered region, ordered by region name.
+  repeated RegionRuntimeVersion runtime_versions = 1;
+}
+
+// The Akka runtime version a deploy resolves to in a region.
+message RegionRuntimeVersion {
+  // The region name.
+  string region = 1;
+  // The runtime version, a semantic version such as "1.7.2" or "1.8.0-M1".
+  string version = 2;
+  // Where the version comes from.
+  RuntimeVersionSource source = 3;
+  // The org-config runtime image the version is the tag of. Empty when the
+  // version is the region's default runtime.
+  string image = 4;
+}
+
+// Where a runtime version comes from.
+enum RuntimeVersionSource {
+  RUNTIME_VERSION_SOURCE_UNSPECIFIED = 0;
+  // The default runtime declared for the region.
+  RUNTIME_VERSION_SOURCE_REGION_DEFAULT = 1;
+  // The runtime image org config sets for the organization or region.
+  RUNTIME_VERSION_SOURCE_ORGANIZATION_CONFIG = 2;
 }
 
