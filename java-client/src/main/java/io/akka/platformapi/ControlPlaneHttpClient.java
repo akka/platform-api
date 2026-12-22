@@ -137,28 +137,34 @@ final class ControlPlaneHttpClient extends HttpClient {
     }
 
     private CompletableFuture<Region> resolveRegion(String projectId) {
-        return regionsFetcher.apply(projectId).thenApply(regions -> {
-            if (explicitRegionName == null) {
-                return regions.stream()
-                        .filter(Region::getPrimary)
-                        .findFirst()
-                        .orElseGet(() -> {
-                            if (regions.isEmpty()) {
-                                throw new IllegalStateException(
-                                        "No regions found for project " + projectId);
-                            }
-                            return regions.get(0);
-                        });
-            } else {
-                String regionResourceName = "projects/%s/regions/%s".formatted(projectId, explicitRegionName);
-                return regions.stream()
-                        .filter(r -> r.getName().equals(regionResourceName))
-                        .findFirst()
-                        .orElseThrow(() -> new IllegalArgumentException(
-                                "Region '" + explicitRegionName + "' is not associated with project '"
-                                + projectId + "'"));
-            }
-        });
+        return regionsFetcher.apply(projectId)
+                .thenApply(regions -> selectRegion(projectId, regions, explicitRegionName));
+    }
+
+    /**
+     * Selects the region to route to. When {@code explicitRegionName} is {@code null} this is the
+     * primary region, or the first region if none is marked as primary.
+     */
+    static Region selectRegion(String projectId, List<Region> regions, String explicitRegionName) {
+        if (explicitRegionName == null) {
+            return regions.stream()
+                    .filter(Region::getPrimary)
+                    .findFirst()
+                    .orElseGet(() -> {
+                        if (regions.isEmpty()) {
+                            throw new IllegalStateException(
+                                    "No regions found for project " + projectId);
+                        }
+                        return regions.get(0);
+                    });
+        }
+        String regionResourceName = "projects/%s/regions/%s".formatted(projectId, explicitRegionName);
+        return regions.stream()
+                .filter(r -> r.getName().equals(regionResourceName))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Region '" + explicitRegionName + "' is not associated with project '"
+                        + projectId + "'"));
     }
 
     private static String extractProjectId(String path) {

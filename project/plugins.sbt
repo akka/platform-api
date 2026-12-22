@@ -1,6 +1,6 @@
 addSbtPlugin("org.openapitools" % "sbt-openapi-generator" % "7.22.0")
 
-addSbtPlugin("com.lightbend.akka.grpc" % "sbt-akka-grpc" % "2.5.10")
+addSbtPlugin("com.lightbend.akka.grpc" % "sbt-akka-grpc" % "2.6.2")
 
 addSbtPlugin("com.github.sbt" % "sbt-ci-release" % "1.11.2")
 

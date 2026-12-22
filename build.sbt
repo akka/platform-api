@@ -110,7 +110,10 @@ lazy val `java-client` = (project in file("java-client"))
       }
     }.value,
 
-    Compile / PB.protoSources += (LocalRootProject / baseDirectory).value / "schemas" / "federation-plane" / "protobuf",
+    Compile / PB.protoSources ++= Seq(
+      (LocalRootProject / baseDirectory).value / "schemas" / "federation-plane" / "protobuf",
+      (LocalRootProject / baseDirectory).value / "schemas" / "control-plane" / "protobuf",
+    ),
     akkaGrpcGeneratedLanguages := Seq(AkkaGrpc.Java),
     akkaGrpcGeneratedSources := Seq(AkkaGrpc.Client),
 
