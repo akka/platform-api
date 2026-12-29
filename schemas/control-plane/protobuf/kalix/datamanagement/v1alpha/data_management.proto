@@ -65,6 +65,18 @@ message ExportRequest {
   ExportEventSourcedEntities event_source_entities = 3;
 
   ExportValueEntities value_entities = 4;
+
+  // Export all data of the service. Cannot be combined with event_source_entities or value_entities.
+  ExportServiceData service_data = 5;
+}
+
+// Exports all data of a service as one consistent copy.
+//
+// The service is paused for the whole export, and is unpaused when the export ends, unless it was paused before the
+// export started. All entity types are exported.
+message ExportServiceData {
+  // Whether to export all data of the service.
+  bool include = 1;
 }
 
 message ExportEventSourcedEntities {
@@ -104,6 +116,9 @@ message ExportStore {
   // be able to be imported individually, however note that different events from the same entity may be spread across
   // multiple parts, so when importing, they should only ever be imported together.
   //
+  // An export of all service data has no export header. Each of its parts holds whole rows of one table, and the
+  // export manifest lists the parts of each table.
+  //
   // The object splitting is done in a streaming fashion, with a downstream byte counter telling an upstream processor
   // to end the current file and start a new one. Because of this, records and/or bytes in flight or buffered between
   // the upstream processor and the downstream counter will still be output into the previous object, resulting in that
@@ -117,6 +132,9 @@ enum ExportFormat {
   EXPORT_FORMAT_PROTOBUF = 0;
   // Newline separated JSON
   EXPORT_FORMAT_JSON = 1;
+  // Each object holds the rows of one database table as CSV, as the database writes them. Required for all service
+  // data, and not supported for anything else.
+  EXPORT_FORMAT_RAW_CSV = 2;
 }
 
 enum ExportCompression {
@@ -268,6 +286,19 @@ message ImportRequest {
   // If true, all existing data for all entity types will be deleted before importing.
   // Use with caution: this is irreversible and cannot be rolled back.
   bool truncate = 5;
+
+  // Import all data of a service from an export of all service data. Cannot be combined with
+  // event_sourced_entities or value_entities.
+  ImportServiceData service_data = 6;
+}
+
+// Imports an export of all service data. All existing data of the service is deleted before importing.
+//
+// The import creates no tables. The service must have started with the service version that the export was made from,
+// so that it has the tables of the export.
+message ImportServiceData {
+  // Whether to import all data of the service.
+  bool include = 1;
 }
 
 message ImportEventSourcedEntities {
